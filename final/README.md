@@ -26,62 +26,46 @@ csl: https://raw.githubusercontent.com/citation-style-language/styles/master/chi
 
 ### Answer
 
-Determining the number of server replications necessary to achieve a particular availability necessitates defining availability mathematically. Typically availability is measured by the percentage of time that the system may respond to requests, under the assumption that no faults exist in the underlying network and power infrastructure. This measurement is logically equivalent to the probability that the system is up and can handle a request at some random time, which is denoted here as $P(A) \in [0,1]$. If $U$ is the event that the system is up then $P(A) = P(U)$. Note that if $D$ is the event that the system is down, then:
+Availability is the probability that the system is up and able to serve requests at a random time, denoted $P(A) = P(U) = 1 - P(D)$, where $U$ is the event that the system is up and $D$ is the event that all replicas are down simultaneously. To maintain a minimum availability threshold $A_{\min} = 0.99$:
 
 $$
-  P(A) = P(U) = 1 - P(D)
+P(A) = 1 - P(D) \ge A_{\min}
 $$
 
-<span hidden>\noindent</span>Because the goal is to maintain a _minimum availability_, the problem statement can be rewritten as:
+<span hidden>\noindent</span>Let $R$ be the set of $n = |R|$ identical server replicas, and let $D_i$ be the event that replica $r_i \in R$ is down. Under independent failures with per-replica downtime probability $d = P(D_i)$:
 
 $$
-\begin{align}
-  P(A) &\geq 1 - P(D)
-\end{align}
+P(D) = \prod_{i=1}^{n} P(D_i) = d^n
 $$
 
-<span hidden>\noindent</span>Let $R$ be the set of server replicas, with $n = \mid R \mid$, and let $D_i$ be the event that replica $r_i \in R$ is down. Because the problem statement assumes that these events are independent, then it can be easily shown that:
+<span hidden>\noindent</span>Substituting $P(D) = d^n$ into the availability requirement gives:
 
 $$
 \begin{align}
-  P(D) &= \prod_{i=1}^{n} P(D_i)
+  1 - d^n &\ge A_{\min} \\
+  d^n &\le 1 - A_{\min}
 \end{align}
 $$
 
-<span hidden>\noindent</span>Since the problem statements assume that all of the replicas have the same $P(D_i) = d$, then $(2)$ can be rewritten as:
+<span hidden>\noindent</span>Since $0 < d < 1$ ($d = 0.25$), taking $\log_d$ of both sides reverses the inequality:
+
+$$
+n \ge \log_d(1 - A_{\min}) \implies n = \left\lceil \log_d(1 - A_{\min}) \right\rceil
+$$
+
+<span hidden>\noindent</span>Evaluating for $d = 0.25$ and $A_{\min} = 0.99$:
 
 $$
 \begin{align}
-  P(D) &= d^n
+  n &= \left\lceil \log_{0.25}(1 - 0.99) \right\rceil \\
+    &= \left\lceil \log_{0.25}(0.01) \right\rceil \\
+    &\approx \lceil 3.322 \rceil = 4
 \end{align}
 $$
 
-<span hidden>\noindent</span>With this equivalence, $(1)$ can be rewritten to solve for $n$:
+<span hidden>\noindent</span>Thus, $n = 4$ total replicas are required under this model ($1 - 0.25^4 \approx 99.61\%$, whereas $n = 3$ only reaches $98.44\%$).
 
-$$
-\begin{align}
-  P(A) &\geq 1-  d^n \\
-  d^n &\geq 1 - P(A) \\
-  n &\geq \log_d{( 1-P(A) )} \\
-  n &= \lceil \log_d{(1-P(A))} \rceil
-\end{align}
-$$
-
-<span hidden>\noindent</span>All that is left to do is plug in the values, with $d = 0.25$, $P(A)=0.99$ to calculate $n$.
-
-$$
-\begin{align}
-  n &= \lceil \log_{0.25}{(1-0.99)} \rceil \\
-    &= \lceil \log_{0.25}{0.01} \rceil \\
-  \log_{0.25}{0.01}  &\approx 3.322 \\
-  \lceil 3.32\rceil &= 4 \\
-  n &= 4
-\end{align}
-$$
-
-<span hidden>\noindent</span>Thus, for the system to maintain 99\% availability, $4$ replicas are required under this framework.
-
-As for the practical limitations, note that in real-world distributed systems involving replicating a file server, independence of the downtime is unlikely. Due to the fact that all of these replicas are homogeneous, a bug affecting one replica will likely affect all of them. Note also that the above model assumes that no issues arise out of the power or networking infrastructure, all of which is necessary to consider when designing such a system. If the system is geographically dispersed, then a request from a region close to that server might experience a period of unavailability or at the very least high latency and performance degradation. On the other hand, if the system is not geographically dispersed, a power failure or network failure could bring the entire system down at once. These trade-offs are to be considered carefully when designing a robust and reliable distributed system.
+In practice, this model's assumptions break down in several ways. Independent downtime is unlikely across identical replicas: deterministic software bugs, shared configuration pushes, or cascading load when surviving replicas absorb extra traffic can cause correlated or simultaneous failures. The model also omits power and network faults, state synchronization/consistency overhead (stale reads, split-brain risk, or quorum constraints on a mutable file server), and geographic trade-offs—geographically dispersed replicas reduce correlated site outages at the cost of higher latency or regional degradation, while co-located replicas share fate against local power or network failures.
 <span hidden>\newpage</span>
 
 # References
