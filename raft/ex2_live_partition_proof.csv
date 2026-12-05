@@ -1,0 +1,7 @@
+phase,group,leader_known,write_succeeded,detail
+1_baseline,majority_3,1,1,ok 
+1_baseline,minority_2,1,1,cluster_healthy
+2_partitioned,majority_3,0,0,Error! Failed writing data: Unexpected response code: 500 (rpc error making call: EOF)  
+2_partitioned,minority_2,1,0,put_rc=1;seen_on_maj=0
+3_healed,majority_3,1,1,minority_saw_maj=1
+3_healed,minority_2,1,1,majority_saw_min=1

@@ -1,0 +1,4 @@
+phase,side,leader,write_ok,reconciled_value
+1_baseline,majority_3,10.99.0.13:8300,1,ok
+2_partitioned,majority_3,10.99.0.13:8300,1,committed_3of5
+3_healed,majority_3,10.99.0.13:8300,1,committed_3of5
