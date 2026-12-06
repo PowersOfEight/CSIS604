@@ -15,6 +15,27 @@ bibliography: references.bib
 csl: https://raw.githubusercontent.com/citation-style-language/styles/master/chicago-notes-bibliography.csl
 ---
 
+<!--toc:start-->
+
+- [Final](#final)
+  - [1. Fault Tolerance and Replication](#1-fault-tolerance-and-replication)
+    - [Prompt](#prompt)
+    - [Answer](#answer)
+  - [2. Consistency Models and Synchronization](#2-consistency-models-and-synchronization)
+    - [Prompt](#prompt-1)
+    - [Answer](#answer-1)
+  - [3. Distributed File Systems](#3-distributed-file-systems)
+    - [Prompt](#prompt-2)
+    - [Answer](#answer-2)
+  - [4. Concurrency Control and Distributed Transactions](#4-concurrency-control-and-distributed-transactions)
+    - [Prompt](#prompt-3)
+    - [Answer](#answer-3)
+  - [5. Leader Election and Consensus Algorithms](#5-leader-election-and-consensus-algorithms)
+    - [Prompt](#prompt-4)
+    - [Answer](#answer-4)
+
+<!--toc:end-->
+
 # Final
 
 ## 1. Fault Tolerance and Replication
@@ -98,7 +119,37 @@ For a large-scale distributed file system, clients cache versioned file blocks l
 
 To maintain coherence against stale data, the system employs a lease-plus-push-invalidation strategy with lease expiration as a fallback. When a client caches a block, the coordination server registers the client as a subscriber in a per-block sharers set and grants a lease. When a writer wants to modify a block, it sends a request to the coordinator, which increments the block's version and publishes an **asynchronous invalidation RPC (callback)** to all clients in the sharers set. Each sharer invalidates its cached copy and responds with an ACK. If a client is partitioned or slow to acknowledge, the coordinator blocks completion until the client's lease expires (and fences stale version numbers on subsequent requests), preventing a partitioned client from treating expired cached data as authoritative.
 
-The trade-offs of this strategy manifest in fewer stale reads, but higher write latency while waiting on invalidation acknowledgements reaching the coordinator server along with more control-plane RPC traffic under heavy sharing.
-<span hidden>\newpage</span>
+This design trades immediate consistency and low write latency for fewer stale reads, incurring higher write latency when waiting on invalidation acknowledgments and higher control-plane RPC traffic under heavy sharing or frequent writes. Lease duration introduces an additional trade-off: shorter leases expire quickly so partitioned or slow clients are fenced sooner, yet they increase lease-renewal overhead, whereas longer leases reduce renewal traffic at the cost of longer recovery/stall windows during partitions. Making the lease duration dynamically tunable by operators adds moderate configuration complexity, though the read-latency and scalability gains from client-side caching generally outweigh the overhead for suitable workloads.
 
-# References
+## 4. Concurrency Control and Distributed Transactions
+
+### Prompt
+
+> - **Question**: Explain the two-phase commit (2PC) protocol used for ensuring atomicity in distributed transactions.
+> - Identify and explain the major vulnerability or "single point of failure" inherent in the basic 2PC protocol.
+> - Propose an extension or alternative (e.g., using a three-phase commit or a compensation-based approach) that mitigates this vulnerability, and discuss any new trade-offs introduced by your solution.
+
+### Answer
+
+The two-phase commit (2PC) protocol addresses the **distributed commit** problem, where a transaction must be committed by every participating process or aborted by all of them to preserve atomicity. The protocol uses a coordinator $C$ that brokers a decision across participant processes $P_i$, modeled as state machines that reach a final decision across two phases. Participants and the coordinator durably record state transitions to stable storage (such as a write-ahead log) before sending messages so they can recover after a crash. In Phase 1, $C$ multicasts a $\text{VOTE-REQUEST}$ and transitions $\text{INIT} \to \text{WAIT}$. Each participant $P_i$ either votes $\text{VOTE-ABORT}$ and transitions $\text{INIT} \to \text{ABORT}$, or votes $\text{VOTE-COMMIT}$ and enters $\text{INIT} \to \text{READY}$ (a blocking state, as it has promised to commit or abort according to the coordinator's decision). In Phase 2, if $C$ receives unanimous $\text{VOTE-COMMIT}$ responses, it transitions $\text{WAIT} \to \text{COMMIT}$ and multicasts $\text{GLOBAL-COMMIT}$; otherwise, it transitions $\text{WAIT} \to \text{ABORT}$ and multicasts $\text{GLOBAL-ABORT}$. Each $P_i$ then transitions to $\text{COMMIT}$ or $\text{ABORT}$ upon receiving the global directive and returns an acknowledgment.
+
+Because 2PC relies on a centralized coordinator to collect votes and disseminate the final outcome, $C$ acts as a **single point of failure** for liveness/progress—most acutely when participants are in the $\text{READY}$ state. If $C$ crashes or is partitioned after participants enter $\text{READY}$ (having voted $\text{VOTE-COMMIT}$) but before $\text{GLOBAL-COMMIT}$ or $\text{GLOBAL-ABORT}$ is delivered, those participants cannot unilaterally abort (another participant may already be committing) and cannot unilaterally commit (another participant may have voted $\text{VOTE-ABORT}$ or failed). Even if participants poll one another, none of them know whether $C$ reached a decision or what an unreachable node did, forcing them to block and hold locks until $C$ recovers.
+
+One way to mitigate this single point of failure is to back the coordinator's state and leadership with a consensus protocol such as Raft, where coordinator log entries are replicated across a group and a new leader can be elected if the active coordinator fails or partitions. While this removes single-coordinator blocking when a majority quorum remains available, it introduces trade-offs: higher write latency and extra message round-trips because coordinator decisions require quorum replication, increased protocol and operational complexity, and potential unavailability on a minority side of a network partition (or conflict/recovery complexity if non-quorum/split-brain behavior is permitted).
+
+## 5. Leader Election and Consensus Algorithms
+
+### Prompt
+
+> - **Question**: In a distributed system with no central authority, the components must agree on a leader or a common value (consensus).
+> - Describe how the Paxos algorithm (or another relevant consensus algorithm like Raft) ensures progress and consistency even if some nodes fail or messages are lost.
+> - Focus your explanation on the roles of the different processes (proposers, acceptors, learners) and the message exchange during a successful leader election.
+> - Explain what happens if the proposed leader fails immediately after being elected but before fully coordinating with all other nodes.
+
+### Answer
+
+Due to its understandability and clear decomposition of consensus, the Raft algorithm has achieved widespread adoption. Under Raft, clusters of peer nodes divide time into monotonically increasing terms and elect at most one leader per term via a **majority quorum** ($\lfloor \frac{n}{2} \rfloor + 1$ votes). Because each node votes at most once per term and any two majorities overlap in at least one node, two leaders cannot be elected in the same term; if votes split without a majority, a new election follows. Raft ensures consistency through **log replication**: clients send writes to the leader, which appends entries to its log and replicates them via the $\text{AppendEntries}$ RPC. An entry is committed once replicated across a majority, and Raft's **Election Restriction** guarantees that a candidate can win only if its log is at least as up-to-date as that of every voter in its electing majority (comparing last log term, then last log index)—ensuring committed entries are never lost. Randomized election timeouts prevent perpetual split votes, periodic heartbeats maintain authority, and dropped RPCs are retried idempotently until acknowledged, allowing Raft to make progress whenever a majority of nodes remain reachable.
+
+Raft's processes assume one of three roles: (1) **follower**, (2) **candidate**, and (3) **leader** (conceptually paralleling Paxos's proposers, acceptors, and learners, while separating leader election from log replication). The **follower** is the default, passive role assumed by peers. Followers reset their **election timers** each time they receive a valid heartbeat ($\text{AppendEntries}$) from a current leader. If a follower's randomized election timer expires without a heartbeat, it transitions to **candidate**, increments its term counter, votes for itself, resets its timer, and multicasts $\text{RequestVote}$ RPCs to all peers. Each peer votes at most once per term (on a first-come, first-served basis) when the candidate's term is at least its own and the candidate's log is at least as up-to-date as its own. Once a candidate collects votes from a majority, it transitions to **leader** and immediately broadcasts heartbeats to establish authority and suppress competing elections for the term.
+
+To see Raft's robustness in action, suppose a newly elected leader crashes immediately after winning a majority vote and before sending heartbeats to all followers. Followers that never received heartbeats (or whose heartbeat timers later expire) detect the silence when their randomized election timers fire, transitioning to **candidate** and starting a new election in a higher term. Any surviving followers that _did_ receive a heartbeat—or that had already updated their term—adopt the higher term upon receiving the new $\text{RequestVote}$ RPCs (stepping down to follower if needed) and participate in voting. Because no new entries were committed by the crashed leader—and any uncommitted entries it may have written locally before crashing are overwritten by the new leader's log—consistency is preserved and a new leader is elected as soon as a majority is reachable.
